@@ -1,10 +1,13 @@
 {
   "name": "tk-ai",
   "version": "0.0.1",
-  "description": "TypeScript package with pure ESM",
+  "description": "PRD to Task converter with AI-powered corrections",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "bin": {
+    "tk-ai": "./bin/tk-ai.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -12,32 +15,48 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "bin"
   ],
   "scripts": {
+    "dev": "tsx src/cli/index.ts",
     "build": "tsc --build",
     "clean": "tsc --build --clean",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:ui": "vitest --ui",
+    "test:e2e": "npm run build && node ./bin/tk-ai.js make-tasks PRD.md",
     "coverage": "vitest run --coverage",
     "lint": "eslint",
     "lint:fix": "eslint --fix",
     "typecheck": "tsc --noEmit",
     "prepublishOnly": "npm run build"
   },
-  "keywords": [],
+  "keywords": ["cli", "tasks", "prd", "ai", "markdown"],
   "author": "",
   "license": "MIT",
+  "dependencies": {
+    "meow": "^13.2.0",
+    "remark": "^15.0.1",
+    "gray-matter": "^4.0.3",
+    "zod": "^3.23.8",
+    "chalk": "^5.3.0",
+    "mdast-util-from-markdown": "^2.0.1",
+    "mdast-util-gfm-task-list-item": "^2.0.0",
+    "micromark-extension-gfm-task-list-item": "^2.1.0",
+    "slugify": "^1.6.6",
+    "execa": "^8.0.1"
+  },
   "devDependencies": {
     "@stylistic/eslint-plugin": "^5.2.2",
-    "@types/node": "^24.1.0",
+    "@types/node": "^22.0.0",
     "@vitest/coverage-v8": "^3.2.4",
     "@vitest/ui": "^3.2.4",
     "eslint": "9.32.0",
-    "typescript": "^5.8.3",
+    "typescript": "^5.6.0",
     "typescript-eslint": "^8.38.0",
-    "vitest": "^3.2.4"
+    "vitest": "^3.2.4",
+    "tsx": "^4.19.0"
   },
   "engines": {
     "node": ">=20"
