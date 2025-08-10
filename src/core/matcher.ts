@@ -1,9 +1,8 @@
 import type { TaskCandidate, TaskFile, MatchResult } from '../types/index.js';
-import { generateContentHash } from '../utils/hash.js';
 
 /**
  * Match new task candidates with existing task files
- * Uses sourceAnchor and content hash for matching
+ * Simple matching by title for AI-generated tasks
  */
 export function matchExistingTasks(
   candidates: TaskCandidate[],
@@ -20,17 +19,15 @@ export function matchExistingTasks(
     skipped: []
   };
 
-  // Create a map of existing files by sourceAnchor for efficient lookup
-  const existingByAnchor = new Map<string, TaskFile>();
+  // Create a map of existing files by title for simple matching
+  const existingByTitle = new Map<string, TaskFile>();
   existingFiles.forEach(file => {
-    if (file.sourceAnchor) {
-      existingByAnchor.set(file.sourceAnchor, file);
-    }
+    existingByTitle.set(file.title.toLowerCase(), file);
   });
 
   // Process each candidate
   for (const candidate of candidates) {
-    const existing = existingByAnchor.get(candidate.sourceAnchor);
+    const existing = existingByTitle.get(candidate.title.toLowerCase());
     
     if (existing) {
       // Check if task is done/canceled and should be skipped
@@ -39,26 +36,21 @@ export function matchExistingTasks(
         continue;
       }
 
-      // Calculate content hash for comparison
-      const candidateHash = generateContentHash({
-        title: candidate.title,
-        description: undefined,
-        body: candidate.body
-      });
+      // Simple content comparison
+      const contentChanged = existing.description !== candidate.description || 
+                           existing.body !== candidate.body ||
+                           existing.priority !== candidate.priority;
 
-      const existingHash = existing.contentHash;
-
-      // Check if content has changed
-      if (candidateHash === existingHash) {
-        // No change, skip
-        result.skipped.push(existing);
-      } else {
+      if (contentChanged) {
         // Content changed, mark for update
         result.matched.push({
           candidate,
           existing,
           action: 'update'
         });
+      } else {
+        // No change, skip
+        result.skipped.push(existing);
       }
     } else {
       // New task
@@ -66,10 +58,10 @@ export function matchExistingTasks(
     }
   }
 
-  // Find orphaned tasks (exist in files but not in PRD anymore)
-  const candidateAnchors = new Set(candidates.map(c => c.sourceAnchor));
+  // Find orphaned tasks (exist in files but not in candidates)
+  const candidateTitles = new Set(candidates.map(c => c.title.toLowerCase()));
   const orphaned = existingFiles.filter(file => 
-    file.sourceAnchor && !candidateAnchors.has(file.sourceAnchor)
+    !candidateTitles.has(file.title.toLowerCase())
   );
 
   // Add orphaned tasks to skipped (they'll be preserved)
@@ -87,36 +79,26 @@ export function mergeTaskData(
   updateMode: 'merge' | 'overwrite'
 ): TaskFile {
   if (updateMode === 'overwrite') {
-    // Overwrite mode: Replace everything except ID and createdAt
+    // Overwrite mode: Replace everything except ID and status
     return {
-      id: existing.id,
+      ...existing,
       title: candidate.title,
-      status: existing.status, // Preserve status
-      sourcePrd: existing.sourcePrd,
-      sourceAnchor: candidate.sourceAnchor,
+      description: candidate.description,
       body: candidate.body,
-      createdAt: existing.createdAt,
-      filePath: existing.filePath,
-      contentHash: generateContentHash({
-        title: candidate.title,
-        description: undefined,
-        body: candidate.body
-      }),
-      metaHash: existing.metaHash, // Will be recalculated if needed
-      schema: 'v0'
-    } as TaskFile;
+      priority: candidate.priority,
+      deps: candidate.deps,
+      testStrategy: candidate.testStrategy
+    };
   } else {
-    // Merge mode: Preserve human edits, update only content
+    // Merge mode: Preserve status and deps, update content
     return {
-      ...existing, // Keep all existing metadata
-      title: candidate.title, // Update title
-      body: candidate.body, // Update body
-      sourceAnchor: candidate.sourceAnchor, // Update anchor
-      contentHash: generateContentHash({
-        title: candidate.title,
-        description: existing.description,
-        body: candidate.body
-      })
+      ...existing,
+      title: candidate.title,
+      description: candidate.description,
+      body: candidate.body,
+      priority: candidate.priority,
+      testStrategy: candidate.testStrategy
+      // Keep existing status and deps
     };
   }
 }

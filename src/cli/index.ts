@@ -2,6 +2,7 @@
 import meow from 'meow';
 import chalk from 'chalk';
 import { makeTasks } from '../commands/make-tasks.js';
+import { listTasks } from '../commands/list-tasks.js';
 
 const cli = meow(`
   ${chalk.bold('Usage')}
@@ -9,7 +10,7 @@ const cli = meow(`
 
   ${chalk.bold('Commands')}
     make-tasks <prd-file>    Extract tasks from PRD document
-    list-tasks               List all tasks with status
+    list-tasks [dir]         List all tasks with status
     validate-tasks           Validate task files
     correct-tasks            AI-powered task corrections
 
@@ -18,6 +19,11 @@ const cli = meow(`
     --dry-run, -d           Preview changes without writing files
     --update-mode, -u       Update mode: merge or overwrite (default: merge)
     --include-done          Include done/canceled tasks in updates
+    --num-tasks, -n         Number of tasks to generate (0 = auto-determine, default: 0)
+
+  ${chalk.bold('Options for list-tasks')}
+    --filter, -f            Filter tasks by status or text (e.g. todo, done, "api")
+    --refresh, -r           Refresh task cache
     --help, -h              Show help
     --version, -v           Show version
 
@@ -26,6 +32,10 @@ const cli = meow(`
     $ tk-ai make-tasks PRD.md --out-dir ./my-tasks
     $ tk-ai make-tasks PRD.md --dry-run
     $ tk-ai make-tasks PRD.md --update-mode overwrite
+    $ tk-ai make-tasks PRD.md --num-tasks 15
+    $ tk-ai list-tasks
+    $ tk-ai list-tasks ./my-tasks --filter todo
+    $ tk-ai list-tasks --filter "api implementation"
 `, {
   importMeta: import.meta,
   flags: {
@@ -47,6 +57,20 @@ const cli = meow(`
     },
     includeDone: {
       type: 'boolean',
+      default: false
+    },
+    numTasks: {
+      type: 'number',
+      shortFlag: 'n',
+      default: 0
+    },
+    filter: {
+      type: 'string',
+      shortFlag: 'f'
+    },
+    refresh: {
+      type: 'boolean',
+      shortFlag: 'r',
       default: false
     },
     help: {
@@ -84,13 +108,19 @@ async function main() {
           outDir: cli.flags.outDir as string,
           dryRun: cli.flags.dryRun,
           updateMode: cli.flags.updateMode as 'merge' | 'overwrite',
-          includeDone: cli.flags.includeDone
+          includeDone: cli.flags.includeDone,
+          numTasks: cli.flags.numTasks
         });
         break;
       }
 
       case 'list-tasks': {
-        console.log(chalk.yellow('list-tasks command not yet implemented'));
+        const dir = args[0] || cli.flags.outDir as string;
+        
+        await listTasks(dir, {
+          filter: cli.flags.filter,
+          refresh: cli.flags.refresh
+        });
         break;
       }
 

@@ -1,98 +1,139 @@
-import type { TaskCandidate } from '../types/index.js';
+import type { TaskCandidate, Priority } from '../types/index.js';
+import { $ } from 'execa';
 
 /**
- * AI-based PRD parser
- * Uses Claude Code CLI to extract tasks from any PRD format
+ * AI-based PRD parser using Claude Code CLI
+ * Uses streaming with async iteration (execa best practice)
  */
 
 /**
- * System prompt for AI task extraction
+ * Build the prompt for task extraction
  */
-const EXTRACT_TASKS_SYSTEM_PROMPT = `You are a PRD analyzer that extracts actionable tasks from product requirement documents.
+function buildPrompt(prdContent: string, numTasks: number): string {
+  const taskInstruction = numTasks > 0 
+    ? `Extract approximately ${numTasks} tasks from PRD` 
+    : `Extract an appropriate number of tasks (typically 10-20 for most PRDs) based on complexity`;
+    
+  return `CRITICAL: You are in JSON-only mode. DO NOT use tools like TodoWrite, Task, or any others. Respond with PURE JSON only.
 
-IMPORTANT: You must respond with ONLY a valid JSON array, no markdown, no explanation.
+${taskInstruction}. Output MUST be valid JSON array starting with [ and ending with ].
 
-Extract tasks from the PRD and return them as a JSON array with this exact structure:
-[
-  {
-    "title": "Clear, actionable task title (imperative mood, max 80 chars)",
-    "description": "1-2 sentence description of what needs to be done",
-    "priority": 1-5 (5 is highest, based on importance in PRD),
-    "labels": ["relevant", "tags"],
-    "sourceSection": "Section name where this was found",
-    "isChecked": false (true if marked as done in PRD)
-  }
-]
+PRD:
+${prdContent}
 
-Guidelines:
-- Extract concrete, actionable tasks (not general statements)
-- Use imperative mood for titles ("Implement", "Create", "Add", not "Implementation of")
-- Set priority based on: keywords like "critical", "must have", "optional"
-- Add relevant labels based on technical domain (auth, api, frontend, backend, etc.)
-- If a task is marked as done/completed in PRD, set isChecked to true
-- Group related items but keep tasks atomic and specific
+JSON FORMAT (copy exactly):
+[{"title":"Task title","description":"Brief desc","body":"Implementation details","priority":3,"testStrategy":"Testing approach","isChecked":false,"deps":[]}]
 
-Example output:
-[
-  {
-    "title": "Implement OAuth 2.0 login flow",
-    "description": "Create login functionality using OAuth 2.0 with Google and GitHub providers.",
-    "priority": 5,
-    "labels": ["auth", "backend", "security"],
-    "sourceSection": "Authentication",
-    "isChecked": false
-  }
-]`;
+RULES:
+- JSON array only, no markdown, no explanations
+- Use PRD language (Korean→Korean, English→English)  
+- Focus on core functionality first, then nice-to-have features
+- Create atomic tasks with single responsibilities
+- Logical ordering with proper dependencies
+- Implementation details in body
+- Test strategy required
+- Priority: 1-5 (5=critical core features, 1=nice-to-have)
+
+START JSON RESPONSE:`;
+}
 
 /**
- * Extract tasks using AI (Claude Code CLI)
+ * Extract tasks using AI (Claude Code CLI with streaming)
  */
 export async function extractTasksWithAI(
   prdContent: string,
   options?: {
-    maxTasks?: number;
+    numTasks?: number;
     useMCP?: boolean;
+    onProgress?: (message: string) => void;
   }
 ): Promise<TaskCandidate[]> {
-  const { maxTasks = 50, useMCP = true } = options || {};
+  const { numTasks = 0, onProgress } = options || {};
   
   try {
-    // Import dynamically to avoid issues if not installed
-    const { execa } = await import('execa');
+    const prompt = buildPrompt(prdContent, numTasks);
     
-    // Build the user prompt
-    const userPrompt = `Extract tasks from this PRD (maximum ${maxTasks} tasks):
-
-${prdContent}
-
-${useMCP ? 'Feel free to use MCP tools to search the codebase for context if needed.' : ''}
-
-Remember: Return ONLY a JSON array, no other text.`;
-
-    // Call Claude Code CLI
-    const { stdout } = await execa('claude', ['code'], {
-      input: `${EXTRACT_TASKS_SYSTEM_PROMPT}\n\n${userPrompt}`,
-      timeout: 30000, // 30 second timeout
-    });
+    // Log the command for manual testing
+    const escapedPrompt = prompt.replace(/"/g, '\\"').replace(/\n/g, '\\n');
+    const manualCommand = `claude -p "${escapedPrompt}" --verbose --output-format=stream-json --allowedTools ""`;
     
-    // Parse AI response
-    const aiTasks = parseAIResponse(stdout);
+    console.log('\n=== Manual Command (copy to test) ===');
+    console.log(manualCommand);
+    console.log('=====================================\n');
+
+    // Use execa $ with proper options - disable all tools to prevent tool usage
+    const childProcess = $({
+      timeout: 300000, // 5 minutes timeout for complex PRD analysis
+      lines: true, // Process output line by line
+      buffer: false // Don't buffer, stream instead
+    })`claude -p ${prompt} --verbose --output-format=stream-json --allowedTools ""`;
+    
+
+    // console.log('childProcess:', childProcess);
+    
+    let buffer = '';
+    let result = '';
+    let hasStarted = false;
+    
+    // Use async iteration on stdout (execa best practice)
+    for await (const line of childProcess) {
+      console.log('line:', line);
+      // Each line is automatically a string
+      buffer += line + '\n';
+      
+      // Process complete JSON lines
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      
+      for (const jsonLine of lines) {
+        if (!jsonLine.trim()) continue;
+        
+        try {
+          const message = JSON.parse(jsonLine);
+          
+          // Handle different message types
+          if (message.type === 'text' && message.text) {
+            if (!hasStarted) {
+              hasStarted = true;
+              onProgress?.('🤖 AI is analyzing PRD...');
+            }
+            result += message.text;
+          } else if (message.type === 'result') {
+            // Final result message
+            if (message.result) {
+              result = message.result;
+            }
+          } else if (message.type === 'error') {
+            throw new Error(`Claude Code error: ${message.error || 'Unknown error'}`);
+          }
+        } catch {
+          // Only log if it's not a JSON parsing error
+          if (jsonLine.includes('error') || jsonLine.includes('Error')) {
+            console.error('Stream error:', jsonLine);
+          }
+        }
+      }
+    }
+    
+    // Parse the accumulated result
+    const aiTasks = parseAIResponse(result);
     
     // Convert to TaskCandidate format
-    return aiTasks.map((task, index) => ({
+    return aiTasks.map((task) => ({
       title: task.title,
       description: task.description,
-      priority: task.priority,
-      labels: task.labels,
-      sourceAnchor: `${slugify(task.sourceSection)}#ai-${index + 1}`,
-      body: formatTaskBody(task),
+      body: task.body,
+      priority: task.priority as Priority,
+      testStrategy: task.testStrategy,
       isChecked: task.isChecked || false,
-      lineStart: -1, // AI-generated tasks don't have line numbers
-      lineEnd: -1
+      deps: task.deps
     }));
     
   } catch (error) {
-    console.error('AI extraction failed:', error);
+    // Check if it's a timeout error
+    if (error instanceof Error && error.message.includes('timed out')) {
+      throw new Error('Claude Code CLI timed out after 5 minutes');
+    }
     throw new Error(`Failed to extract tasks: ${error instanceof Error ? error.message : 'Unknown error'}`);
   }
 }
@@ -102,14 +143,30 @@ Remember: Return ONLY a JSON array, no other text.`;
  */
 function parseAIResponse(response: string): AITask[] {
   try {
-    // Try to extract JSON from the response
-    // AI might wrap it in markdown or add explanation
-    const jsonMatch = response.match(/\[[\s\S]*\]/);
-    if (!jsonMatch) {
-      throw new Error('No JSON array found in response');
-    }
+    // Try to parse the response as JSON directly
+    let tasks: unknown[];
     
-    const tasks = JSON.parse(jsonMatch[0]);
+    try {
+      // Direct JSON parse
+      tasks = JSON.parse(response);
+    } catch {
+      // Try to remove markdown code blocks first
+      let cleanedResponse = response;
+      
+      // Remove ```json and ``` markers
+      if (response.includes('```json')) {
+        cleanedResponse = response.replace(/```json\s*/g, '').replace(/```/g, '');
+      } else if (response.includes('```')) {
+        cleanedResponse = response.replace(/```\s*/g, '');
+      }
+      
+      // Try to extract JSON array from the cleaned text
+      const jsonMatch = cleanedResponse.match(/\[[\s\S]*\]/);
+      if (!jsonMatch) {
+        throw new Error('No JSON array found in response');
+      }
+      tasks = JSON.parse(jsonMatch[0]);
+    }
     
     // Validate structure
     if (!Array.isArray(tasks)) {
@@ -120,6 +177,7 @@ function parseAIResponse(response: string): AITask[] {
     
   } catch (error) {
     console.error('Failed to parse AI response:', error);
+    console.error('Raw response:', response.substring(0, 500));
     throw error;
   }
 }
@@ -132,39 +190,14 @@ function validateAITask(task: unknown): AITask {
   return {
     title: String(t.title || 'Untitled task').substring(0, 80),
     description: String(t.description || ''),
+    body: String(t.body || ''),
     priority: Math.min(5, Math.max(1, Number(t.priority) || 3)),
-    labels: Array.isArray(t.labels) ? t.labels.map(String) : [],
-    sourceSection: String(t.sourceSection || 'General'),
-    isChecked: Boolean(t.isChecked)
+    testStrategy: t.testStrategy ? String(t.testStrategy) : undefined,
+    isChecked: Boolean(t.isChecked),
+    deps: Array.isArray(t.deps) ? t.deps.map(String) : undefined
   };
 }
 
-/**
- * Format task body for markdown file
- */
-function formatTaskBody(task: AITask): string {
-  const lines = [
-    `> Source: ${task.sourceSection}`,
-    `> ${task.description}`
-  ];
-  
-  if (task.labels.length > 0) {
-    lines.push(`> Labels: ${task.labels.join(', ')}`);
-  }
-  
-  return lines.join('\n');
-}
-
-/**
- * Convert string to slug
- */
-function slugify(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/[^\w\s-]/g, '')
-    .replace(/\s+/g, '-')
-    .substring(0, 50);
-}
 
 /**
  * AI task structure
@@ -172,17 +205,14 @@ function slugify(text: string): string {
 interface AITask {
   title: string;
   description: string;
+  body: string;
   priority: number;
-  labels: string[];
-  sourceSection: string;
+  testStrategy?: string;
   isChecked: boolean;
+  deps?: string[];
 }
 
 /**
- * Extended TaskCandidate with AI-specific fields
+ * AI tasks are just TaskCandidates
  */
-export interface AITaskCandidate extends TaskCandidate {
-  description?: string;
-  priority?: number;
-  labels?: string[];
-}
+export type AITaskCandidate = TaskCandidate;

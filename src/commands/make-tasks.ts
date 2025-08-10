@@ -4,7 +4,7 @@ import { extractTasksWithAI, type AITaskCandidate } from '../core/ai-parser.js';
 import { matchExistingTasks, mergeTaskData } from '../core/matcher.js';
 import { readTaskFiles, writeTaskFile, createTaskFile } from '../core/writer.js';
 import { getNextId } from '../utils/id-generator.js';
-import type { MakeTasksOptions, Priority } from '../types/index.js';
+import type { MakeTasksOptions } from '../types/index.js';
 
 /**
  * Execute make-tasks command
@@ -13,7 +13,7 @@ export async function makeTasks(
   prdPath: string,
   options: MakeTasksOptions
 ): Promise<void> {
-  const { outDir, dryRun, updateMode, includeDone } = options;
+  const { outDir, dryRun, updateMode, includeDone, numTasks } = options;
   
   console.log(chalk.blue('📖 Reading PRD...'));
   
@@ -22,10 +22,13 @@ export async function makeTasks(
   
   console.log(chalk.blue('🤖 Extracting tasks with AI...'));
   
-  // Extract tasks using AI
+  // Extract tasks using AI with progress callback
   const candidates = await extractTasksWithAI(prdContent, {
-    maxTasks: 100,
-    useMCP: true
+    numTasks, // Use user-specified number or 0 for auto-determine
+    useMCP: true,
+    onProgress: (message) => {
+      console.log(chalk.gray(`  ${message}`));
+    }
   }) as AITaskCandidate[];
   
   console.log(chalk.green(`✓ Found ${candidates.length} tasks in PRD`));
@@ -80,15 +83,10 @@ export async function makeTasks(
   let updated = 0;
   
   for (const candidate of matchResult.new) {
-    const aiCandidate = candidate as AITaskCandidate;
-    const taskFile = createTaskFile(
-      {
-        ...aiCandidate,
-        id: nextId,
-        priority: aiCandidate.priority as Priority | undefined
-      },
-      prdPath
-    );
+    const taskFile = createTaskFile({
+      ...candidate,
+      id: nextId
+    });
     
     await writeTaskFile(taskFile, outDir);
     console.log(chalk.green(`  ✓ Created: ${taskFile.id}--${taskFile.title}`));

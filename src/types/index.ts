@@ -4,23 +4,15 @@ export type TaskStatus = 'todo' | 'in-progress' | 'review' | 'done' | 'blocked' 
 // Priority scale
 export type Priority = 1 | 2 | 3 | 4 | 5;
 
-// Task Front Matter (camelCase)
+// Task Front Matter (enhanced)
 export interface TaskFrontMatter {
   id: string;                    // "0", "1", "2", ...
   title: string;
+  description: string;           // Clear description of the task
   status: TaskStatus;
-  priority?: Priority;
-  labels?: string[];
-  description?: string;
-  sourcePrd: string;
-  sourceAnchor: string;          // heading#L시작-L끝
-  createdAt: string;             // ISO8601
-  contentHash: string;
-  metaHash: string;
-  schema: 'v0';
-  deps?: string[];
-  assignees?: string[];
-  due?: string;
+  priority: Priority;            // Task priority
+  deps?: string[];               // Task dependencies (IDs)
+  testStrategy?: string;         // Test strategy for the task
 }
 
 // Task file with content
@@ -32,11 +24,12 @@ export interface TaskFile extends TaskFrontMatter {
 // Task candidate from PRD parsing
 export interface TaskCandidate {
   title: string;
-  sourceAnchor: string;
-  body: string;                  // PRD excerpt
+  description: string;           // Task description
+  body: string;                  // Implementation details and pseudo-code
+  priority: Priority;            // Task priority (1-5, 5 = highest)
+  testStrategy?: string;         // Test strategy
   isChecked?: boolean;           // For checkbox items
-  lineStart: number;
-  lineEnd: number;
+  deps?: string[];               // Task dependencies (titles of other tasks)
 }
 
 // Matching result
@@ -106,6 +99,7 @@ export interface MakeTasksOptions {
   dryRun: boolean;
   updateMode: 'merge' | 'overwrite';
   includeDone: boolean;
+  numTasks: number;
 }
 
 export interface ValidateTasksOptions {

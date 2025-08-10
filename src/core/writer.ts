@@ -1,8 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import matter from 'gray-matter';
-import type { TaskFile, TaskFrontMatter, TaskCandidate, Priority } from '../types/index.js';
-import { generateContentHash, generateMetaHash } from '../utils/hash.js';
+import type { TaskFile, TaskFrontMatter, TaskCandidate } from '../types/index.js';
 
 /**
  * Generate filename for a task
@@ -37,27 +36,18 @@ export async function writeTaskFile(
   const frontMatter: TaskFrontMatter = {
     id: task.id,
     title: task.title,
-    status: task.status || 'todo',
-    priority: task.priority,
-    labels: task.labels,
     description: task.description,
-    sourcePrd: task.sourcePrd,
-    sourceAnchor: task.sourceAnchor,
-    createdAt: task.createdAt,
-    contentHash: task.contentHash,
-    metaHash: task.metaHash,
-    schema: 'v0',
-    deps: task.deps,
-    assignees: task.assignees,
-    due: task.due
+    status: task.status || 'todo',
+    priority: task.priority
   };
   
-  // Remove undefined fields
-  Object.keys(frontMatter).forEach(key => {
-    if (frontMatter[key as keyof TaskFrontMatter] === undefined) {
-      delete frontMatter[key as keyof TaskFrontMatter];
-    }
-  });
+  // Add optional fields
+  if (task.deps && task.deps.length > 0) {
+    frontMatter.deps = task.deps;
+  }
+  if (task.testStrategy) {
+    frontMatter.testStrategy = task.testStrategy;
+  }
   
   // Create markdown content
   const content = matter.stringify(task.body || '', frontMatter);
@@ -85,19 +75,11 @@ export async function readTaskFiles(dir: string): Promise<TaskFile[]> {
       const taskFile: TaskFile = {
         id: data.id,
         title: data.title,
+        description: data.description || '',
         status: data.status || 'todo',
-        priority: data.priority,
-        labels: data.labels,
-        description: data.description,
-        sourcePrd: data.sourcePrd,
-        sourceAnchor: data.sourceAnchor,
-        createdAt: data.createdAt,
-        contentHash: data.contentHash,
-        metaHash: data.metaHash,
-        schema: data.schema || 'v0',
+        priority: data.priority || 3,
         deps: data.deps,
-        assignees: data.assignees,
-        due: data.due,
+        testStrategy: data.testStrategy,
         body,
         filePath
       };
@@ -116,44 +98,19 @@ export async function readTaskFiles(dir: string): Promise<TaskFile[]> {
 }
 
 /**
- * Create a new task file with generated IDs and hashes
+ * Create a new task file
  */
 export function createTaskFile(
-  candidate: TaskCandidate & { 
-    id: string; 
-    description?: string;
-    priority?: Priority;
-    labels?: string[];
-  },
-  prdPath: string
+  candidate: TaskCandidate & { id: string }
 ): TaskFile {
-  const now = new Date().toISOString();
-  
-  const contentHash = generateContentHash({
-    title: candidate.title,
-    description: candidate.description,
-    body: candidate.body
-  });
-  
-  const metaHash = generateMetaHash({
-    priority: candidate.priority,
-    status: candidate.isChecked ? 'done' : 'todo',
-    labels: candidate.labels
-  });
-  
   return {
     id: candidate.id,
     title: candidate.title,
+    description: candidate.description,
     status: candidate.isChecked ? 'done' : 'todo',
     priority: candidate.priority,
-    labels: candidate.labels,
-    description: candidate.description,
-    sourcePrd: prdPath,
-    sourceAnchor: candidate.sourceAnchor,
-    createdAt: now,
-    contentHash,
-    metaHash,
-    schema: 'v0',
+    deps: candidate.deps,
+    testStrategy: candidate.testStrategy,
     body: candidate.body,
     filePath: '' // Will be set when writing
   };
